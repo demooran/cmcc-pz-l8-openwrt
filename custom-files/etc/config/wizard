@@ -1,0 +1,11 @@
+
+config wizard 'default'
+	option lan_ipaddr '192.168.1.1'
+	option lan_netmask '255.255.255.0'
+	option wan_proto 'dhcp'
+	option reboot_h '24h'
+	option isreboot '1'
+	option wan_lan '1'
+	option wifi_ssid 'SAKHER-PZ_L8'
+	option ch2g '1'
+

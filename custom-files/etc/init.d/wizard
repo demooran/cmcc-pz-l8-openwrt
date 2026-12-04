@@ -1,0 +1,30 @@
+#!/bin/sh /etc/rc.common
+START=99
+STOP=15
+
+cidr_to_netmask() {
+	local prefix="$1"
+	awk -v prefix="$prefix" 'BEGIN {
+		for (i = 0; i < 4; i++) {
+			bits = (prefix >= 8) ? 8 : ((prefix > 0) ? prefix : 0)
+			octet = (bits == 0) ? 0 : 256 - (2 ^ (8 - bits))
+			printf "%s%d", (i ? "." : ""), octet
+			prefix -= bits
+		}
+	}'
+}
+
+netmask_to_prefix() {
+	local netmask="$1"
+	awk -F. 'BEGIN { prefix = 0 }
+	{
+		for (i = 1; i <= NF; i++) {
+			octet = $i + 0
+			while (octet > 0) {
+				prefix += octet % 2
+				octet = int(octet / 2)
+			}
+		}
+	}
+	END { print prefix }' <<EOF
+$netmask
