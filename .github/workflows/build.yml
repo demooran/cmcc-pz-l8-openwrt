@@ -65,41 +65,71 @@ jobs:
       - name: Generate .config for cmcc_pz-l8
         working-directory: openwrt
         run: |
-          cat << 'EOF' > .config
+          cat << 'CONFIG_EOF' > .config
           CONFIG_TARGET_qualcommax=y
           CONFIG_TARGET_qualcommax_ipq50xx=y
           CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_pz-l8=y
           CONFIG_PACKAGE_luci=y
           CONFIG_PACKAGE_luci-ssl=y
           CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_wpad-basic-mbedtls=y
+          CONFIG_PACKAGE_kmod-ath11k=y
+          CONFIG_PACKAGE_kmod-ath11k-ahb=y
+          CONFIG_PACKAGE_ath11k-firmware-ipq5018=y
+          CONFIG_PACKAGE_ath11k-firmware-qcn6122=y
+          CONFIG_PACKAGE_wireless-regdb=y
+          CONFIG_PACKAGE_iw=y
           CONFIG_PACKAGE_lldpd=y
           CONFIG_PACKAGE_watchcat=y
           CONFIG_PACKAGE_htop=y
           CONFIG_PACKAGE_tcpdump=y
           CONFIG_PACKAGE_iperf3=y
-          EOF
+          CONFIG_EOF
 
           mkdir -p files/etc/uci-defaults
-          if [ "${{ github.event.inputs.mode }}" = "ap" ]; then
-            cat << 'UCI' > files/etc/uci-defaults/99-ap-mode
-          #!/bin/sh
-          /etc/init.d/firewall disable 2>/dev/null || true
-          /etc/init.d/firewall stop 2>/dev/null || true
-          /etc/init.d/dnsmasq disable 2>/dev/null || true
-          /etc/init.d/dnsmasq stop 2>/dev/null || true
-          /etc/init.d/odhcpd disable 2>/dev/null || true
-          /etc/init.d/odhcpd stop 2>/dev/null || true
 
-          uci -q batch << 'EOF'
-          set network.lan.proto=dhcp
-          delete network.lan.ipaddr
-          delete network.lan.netmask
-          commit network
-          EOF
-          exit 0
-          UCI
+          if [ "${{ github.event.inputs.mode }}" = "ap" ]; then
+            cat << 'UCI_EOF' > files/etc/uci-defaults/99-ap-mode
+#!/bin/sh
+/etc/init.d/firewall disable 2>/dev/null || true
+/etc/init.d/firewall stop 2>/dev/null || true
+/etc/init.d/dnsmasq disable 2>/dev/null || true
+/etc/init.d/dnsmasq stop 2>/dev/null || true
+/etc/init.d/odhcpd disable 2>/dev/null || true
+/etc/init.d/odhcpd stop 2>/dev/null || true
+
+uci -q batch << 'BATCH_EOF'
+set network.lan.proto=dhcp
+delete network.lan.ipaddr
+delete network.lan.netmask
+commit network
+BATCH_EOF
+exit 0
+UCI_EOF
             chmod +x files/etc/uci-defaults/99-ap-mode
           fi
+
+          cat << 'WIFI_EOF' > files/etc/uci-defaults/99-wifi-init
+#!/bin/sh
+if [ ! -f /etc/config/wireless ]; then
+  wifi config
+fi
+
+if [ -f /etc/config/wireless ]; then
+  uci -q batch << 'W_BATCH'
+set wireless.@wifi-device[0].disabled='0' 2>/dev/null || true
+set wireless.@wifi-device[1].disabled='0' 2>/dev/null || true
+set wireless.@wifi-iface[0].disabled='0' 2>/dev/null || true
+set wireless.@wifi-iface[0].network='lan' 2>/dev/null || true
+set wireless.@wifi-iface[1].disabled='0' 2>/dev/null || true
+set wireless.@wifi-iface[1].network='lan' 2>/dev/null || true
+commit wireless
+W_BATCH
+  wifi reload 2>/dev/null || true
+fi
+exit 0
+WIFI_EOF
+          chmod +x files/etc/uci-defaults/99-wifi-init
 
           if [ -d ../repo-files/custom-files ]; then
             cp -r ../repo-files/custom-files/* files/
