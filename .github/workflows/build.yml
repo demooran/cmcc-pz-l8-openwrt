@@ -40,72 +40,78 @@ jobs:
             gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
             python3-dev python3-pip python3-setuptools rsync unzip wget zlib1g-dev file zstd
 
-      - name: Update and install feeds
+      - name: Configure feeds and add Argon theme
         working-directory: openwrt
         run: |
+          echo "src-git argon https://github.com/jerrykuku/luci-theme-argon.git;master" >> feeds.conf.default
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
       - name: Generate .config for cmcc_pz-l8
         working-directory: openwrt
         run: |
-          printf '%s\n' \
-            'CONFIG_TARGET_qualcommax=y' \
-            'CONFIG_TARGET_qualcommax_ipq50xx=y' \
-            'CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_pz-l8=y' \
-            'CONFIG_PACKAGE_luci=y' \
-            'CONFIG_PACKAGE_luci-ssl=y' \
-            'CONFIG_PACKAGE_luci-theme-argon=y' \
-            'CONFIG_PACKAGE_wpad-basic-mbedtls=y' \
-            'CONFIG_PACKAGE_kmod-ath11k=y' \
-            'CONFIG_PACKAGE_kmod-ath11k-ahb=y' \
-            'CONFIG_PACKAGE_ath11k-firmware-ipq5018=y' \
-            'CONFIG_PACKAGE_ath11k-firmware-qcn6122=y' \
-            'CONFIG_PACKAGE_wireless-regdb=y' \
-            'CONFIG_PACKAGE_iw=y' \
-            'CONFIG_PACKAGE_lldpd=y' \
-            'CONFIG_PACKAGE_watchcat=y' \
-            'CONFIG_PACKAGE_htop=y' \
-            'CONFIG_PACKAGE_tcpdump=y' \
-            'CONFIG_PACKAGE_iperf3=y' \
-            > .config
+          cat << 'EOF' > .config
+          CONFIG_TARGET_qualcommax=y
+          CONFIG_TARGET_qualcommax_ipq50xx=y
+          CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_pz-l8=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-ssl=y
+          CONFIG_PACKAGE_luci-app-wifi=y
+          CONFIG_PACKAGE_luci-theme-argon=y
+          CONFIG_PACKAGE_wpad-basic-mbedtls=y
+          CONFIG_PACKAGE_kmod-ath11k=y
+          CONFIG_PACKAGE_kmod-ath11k-ahb=y
+          CONFIG_PACKAGE_kmod-ath11k-pci=y
+          CONFIG_PACKAGE_ath11k-firmware-ipq5018=y
+          CONFIG_PACKAGE_wireless-regdb=y
+          CONFIG_PACKAGE_iw=y
+          CONFIG_PACKAGE_lldpd=y
+          CONFIG_PACKAGE_watchcat=y
+          CONFIG_PACKAGE_htop=y
+          CONFIG_PACKAGE_tcpdump=y
+          CONFIG_PACKAGE_iperf3=y
+          EOF
 
           mkdir -p files/etc/uci-defaults
 
           if [ "${{ github.event.inputs.mode }}" = "ap" ]; then
-            printf '%s\n' \
-              '#!/bin/sh' \
-              '/etc/init.d/firewall disable 2>/dev/null || true' \
-              '/etc/init.d/firewall stop 2>/dev/null || true' \
-              '/etc/init.d/dnsmasq disable 2>/dev/null || true' \
-              '/etc/init.d/dnsmasq stop 2>/dev/null || true' \
-              '/etc/init.d/odhcpd disable 2>/dev/null || true' \
-              '/etc/init.d/odhcpd stop 2>/dev/null || true' \
-              'uci -q set network.lan.proto=dhcp' \
-              'uci -q delete network.lan.ipaddr' \
-              'uci -q delete network.lan.netmask' \
-              'uci -q commit network' \
-              'exit 0' \
-              > files/etc/uci-defaults/99-ap-mode
+            cat << 'EOF' > files/etc/uci-defaults/99-ap-mode
+          #!/bin/sh
+          /etc/init.d/firewall disable 2>/dev/null || true
+          /etc/init.d/firewall stop 2>/dev/null || true
+          /etc/init.d/dnsmasq disable 2>/dev/null || true
+          /etc/init.d/dnsmasq stop 2>/dev/null || true
+          /etc/init.d/odhcpd disable 2>/dev/null || true
+          /etc/init.d/odhcpd stop 2>/dev/null || true
+          uci -q set network.lan.proto='dhcp'
+          uci -q delete network.lan.ipaddr
+          uci -q delete network.lan.netmask
+          uci -q commit network
+          exit 0
+          EOF
             chmod +x files/etc/uci-defaults/99-ap-mode
           fi
 
-          printf '%s\n' \
-            '#!/bin/sh' \
-            '[ ! -f /etc/config/wireless ] && wifi config' \
-            'if [ -f /etc/config/wireless ]; then' \
-            '  uci -q set wireless.@wifi-device[0].disabled=0 || true' \
-            '  uci -q set wireless.@wifi-device[1].disabled=0 || true' \
-            '  uci -q set wireless.@wifi-iface[0].disabled=0 || true' \
-            '  uci -q set wireless.@wifi-iface[0].network=lan || true' \
-            '  uci -q set wireless.@wifi-iface[1].disabled=0 || true' \
-            '  uci -q set wireless.@wifi-iface[1].network=lan || true' \
-            '  uci -q commit wireless' \
-            '  wifi reload || true' \
-            'fi' \
-            'exit 0' \
-            > files/etc/uci-defaults/99-wifi-init
-          chmod +x files/etc/uci-defaults/99-wifi-init
+          cat << 'EOF' > files/etc/uci-defaults/99-wifi-and-theme-init
+          #!/bin/sh
+          uci -q set luci.main.lang='en'
+          uci -q set luci.main.mediaurlbase='/luci-static/argon'
+          uci -q commit luci
+
+          [ ! -f /etc/config/wireless ] && wifi config
+          if [ -f /etc/config/wireless ]; then
+            uci -q set wireless.@wifi-device[0].disabled='0' || true
+            uci -q set wireless.@wifi-device[1].disabled='0' || true
+            uci -q set wireless.@wifi-iface[0].disabled='0' || true
+            uci -q set wireless.@wifi-iface[0].network='lan' || true
+            uci -q set wireless.@wifi-iface[1].disabled='0' || true
+            uci -q set wireless.@wifi-iface[1].network='lan' || true
+            uci -q commit wireless
+            wifi reload || true
+          fi
+          exit 0
+          EOF
+          chmod +x files/etc/uci-defaults/99-wifi-and-theme-init
 
           if [ -d ../repo-files/custom-files ]; then
             cp -r ../repo-files/custom-files/* files/
@@ -114,6 +120,8 @@ jobs:
           fi
 
           make defconfig
+          echo "=== Verifying key packages in .config ==="
+          grep -E "luci-theme-argon|kmod-ath11k-pci|luci-app-wifi|ath11k-firmware-ipq5018" .config || true
 
       - name: Download sources
         working-directory: openwrt
