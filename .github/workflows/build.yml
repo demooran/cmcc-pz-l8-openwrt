@@ -1,12 +1,16 @@
-name: Build PZ-L8 full firmware (NSS + tproxy + custom-files)
+name: Build PZ-L8 test firmware (v25.12.5 + NSS + Argon)
 
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: Device mode (ap or router)
+      include_custom_files:
+        description: Include custom-files from repo (true or false)
         required: true
-        default: ap
+        default: false
+      enable_extra_netfilter:
+        description: Enable fullcone and nft tproxy/socket (true or false)
+        required: true
+        default: false
 
 jobs:
   build:
@@ -47,6 +51,7 @@ jobs:
           fetch-depth: 0
 
       - name: Checkout custom repository files
+        if: ${{ inputs.include_custom_files == 'true' }}
         uses: actions/checkout@v4
         with:
           repository: demooran/cmcc-pz-l8-openwrt
@@ -57,7 +62,8 @@ jobs:
         run: |
           pzl8-nss/scripts/setup.sh "$GITHUB_WORKSPACE/openwrt"
 
-      - name: Add SONiC fullcone NAT
+      - name: Add SONiC fullcone NAT (optional)
+        if: ${{ inputs.enable_extra_netfilter == 'true' }}
         env:
           FULLCONE_REPO: https://github.com/mufeng05/openwrt-sonic-fullcone
         run: |
@@ -76,7 +82,8 @@ jobs:
           echo 'CONFIG_PACKAGE_luci-theme-argon=y' >> .config
           make defconfig
 
-      - name: Enable NFT_TPROXY / NFT_SOCKET kernel config
+      - name: Enable NFT_TPROXY / NFT_SOCKET kernel config (optional)
+        if: ${{ inputs.enable_extra_netfilter == 'true' }}
         run: |
           cd openwrt
           CFG=target/linux/qualcommax/ipq50xx/config-6.12
@@ -87,45 +94,16 @@ jobs:
           grep -q '^CONFIG_NF_SOCKET_IPV4=m' "$CFG" || echo 'CONFIG_NF_SOCKET_IPV4=m' >> "$CFG"
           grep -q '^CONFIG_NF_SOCKET_IPV6=m' "$CFG" || echo 'CONFIG_NF_SOCKET_IPV6=m' >> "$CFG"
           make defconfig
-          echo "=== kernel config check ==="
-          grep -E 'CONFIG_NFT_TPROXY|CONFIG_NFT_SOCKET|CONFIG_NF_TPROXY_IPV|CONFIG_NF_SOCKET_IPV' .config || true
 
-      - name: Merge custom-files and configure first-boot scripts
+      - name: Optionally merge custom-files and set Argon theme default
         run: |
           cd openwrt
           mkdir -p files/etc/uci-defaults
 
-          if [ -d "$GITHUB_WORKSPACE/repo-files/custom-files" ]; then
+          if [ "${{ inputs.include_custom_files }}" = "true" ] && [ -d "$GITHUB_WORKSPACE/repo-files/custom-files" ]; then
             cp -rf "$GITHUB_WORKSPACE/repo-files/custom-files/"* files/
             chmod -R u+rwX files/
             chmod +x files/etc/init.d/* files/etc/uci-defaults/* files/usr/libexec/* 2>/dev/null || true
-          fi
-
-          if [ "${{ github.event.inputs.mode }}" = "ap" ]; then
-            cat << 'EOF' > files/etc/uci-defaults/99-ap-mode
-          #!/bin/sh
-          /etc/init.d/firewall disable 2>/dev/null || true
-          /etc/init.d/firewall stop 2>/dev/null || true
-          /etc/init.d/dnsmasq disable 2>/dev/null || true
-          /etc/init.d/dnsmasq stop 2>/dev/null || true
-          /etc/init.d/odhcpd disable 2>/dev/null || true
-          /etc/init.d/odhcpd stop 2>/dev/null || true
-          uci -q set network.lan.proto='dhcp'
-          uci -q delete network.lan.ipaddr
-          uci -q delete network.lan.netmask
-          uci -q commit network
-          exit 0
-          EOF
-            chmod +x files/etc/uci-defaults/99-ap-mode
-          else
-            cat << 'EOF' > files/etc/uci-defaults/99-pz-l8-lan-ip
-          #!/bin/sh
-          uci -q set network.lan.ipaddr='192.168.11.1'
-          uci -q set network.lan.netmask='255.255.255.0'
-          uci -q commit network
-          exit 0
-          EOF
-            chmod +x files/etc/uci-defaults/99-pz-l8-lan-ip
           fi
 
           cat << 'EOF' > files/etc/uci-defaults/99-theme-argon
@@ -153,20 +131,22 @@ jobs:
             make -j1 V=s
           }
 
-      - name: List what was produced
+      - name: List produced images and sizes
         if: success()
         run: |
-          ls -lh "$GITHUB_WORKSPACE/openwrt/bin/targets/qualcommax/ipq50xx/"
-          cat "$GITHUB_WORKSPACE/openwrt/bin/targets/qualcommax/ipq50xx/"*.manifest | head -40
+          ls -lh "$GITHUB_WORKSPACE/openwrt/bin/targets/qualcommax/ipq50xx/"*cmcc* \
+                "$GITHUB_WORKSPACE/openwrt/bin/targets/qualcommax/ipq50xx/"*squashfs* \
+                "$GITHUB_WORKSPACE/openwrt/bin/targets/qualcommax/ipq50xx/"*initramfs* 2>/dev/null || true
 
       - name: Upload firmware artifact
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: pz-l8-full-firmware-${{ github.event.inputs.mode }}
+          name: pz-l8-test-v25.12.5
           path: |
             openwrt/bin/targets/qualcommax/ipq50xx/*.bin
             openwrt/bin/targets/qualcommax/ipq50xx/*.ubi
+            openwrt/bin/targets/qualcommax/ipq50xx/*.itb
             openwrt/bin/targets/qualcommax/ipq50xx/*.manifest
             openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
           retention-days: 14
